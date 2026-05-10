@@ -8,7 +8,6 @@ import {
   TextField,
   MobileShell,
 } from '@/components/marrybox/primitives';
-import { api } from '@/lib/marrybox-data';
 
 export const Route = createFileRoute('/login')({
   head: () => ({
