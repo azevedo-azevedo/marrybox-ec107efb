@@ -9,7 +9,6 @@ import {
   MobileShell,
 } from '@/components/marrybox/primitives';
 import { api } from '@/lib/marrybox-data';
-import { lovable } from '@/integrations/lovable';
 
 export const Route = createFileRoute('/login')({
   head: () => ({
@@ -71,22 +70,12 @@ function LoginPage() {
         </div>
 
         <div className="mt-10 flex flex-col gap-3.5">
-          <button
-            onClick={async () => {
-              const result = await lovable.auth.signInWithOAuth('google', {
-                redirect_uri: window.location.origin,
-              });
-              if (result.error) {
-                console.error('Google sign-in error:', result.error);
-                return;
-              }
-              if (result.redirected) return;
-              nav({ to: '/onboarding' });
-            }}
+          <a
+            href="/api/auth/google/start"
             className="inline-flex items-center justify-center gap-2 w-full h-14 rounded-full bg-surface border border-line-2 text-[15px] font-medium text-ink"
           >
             {Icon.google(20)} Continuar com Google
-          </button>
+          </a>
           <SecondaryButton block className="!h-14">
             Continuar com email
           </SecondaryButton>
