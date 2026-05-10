@@ -1,0 +1,323 @@
+import * as React from 'react';
+import {
+  createFileRoute,
+  Link,
+  useNavigate,
+} from '@tanstack/react-router';
+import { Icon } from '@/components/marrybox/Icon';
+import { PrimaryButton, MobileShell } from '@/components/marrybox/primitives';
+import { cx } from '@/lib/cx';
+import { supabase } from '@/integrations/supabase/client';
+
+export const Route = createFileRoute('/app/event/$id/')({
+  head: () => ({
+    meta: [
+      { title: 'Galeria do evento — MarryBox' },
+      { name: 'description', content: 'Acompanhe ao vivo as fotos do evento.' },
+    ],
+  }),
+  component: GalleryPage,
+});
+
+type Upload = {
+  id: string;
+  event_id: string;
+  filename: string;
+  drive_file_id: string | null;
+  drive_thumbnail_url: string | null;
+  file_type: string;
+  file_size: number | null;
+  uploader_name: string | null;
+  created_at: string;
+};
+
+type EventRow = { id: string; name: string };
+
+type FilterKey = 'all' | 'photos' | 'videos' | 'favorites';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function timeBucketLabel(d: Date): string {
+  const now = new Date();
+  const mins = Math.floor((now.getTime() - d.getTime()) / 60000);
+  if (mins < 5) return 'Agora há pouco';
+  if (mins < 60) return `Há ${mins} minutos`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return hrs === 1 ? 'Última hora' : `Há ${hrs} horas`;
+  const days = Math.floor(hrs / 24);
+  return days === 1 ? 'Ontem' : `Há ${days} dias`;
+}
+
+function bucketKey(iso: string): { key: string; label: string; date: Date } {
+  const d = new Date(iso);
+  const hour = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours());
+  return {
+    key: hour.toISOString(),
+    label: timeBucketLabel(hour),
+    date: hour,
+  };
+}
+
+function GalleryPage() {
+  const nav = useNavigate();
+  const { id } = Route.useParams();
+
+  const [event, setEvent] = React.useState<EventRow | null>(null);
+  const [uploads, setUploads] = React.useState<Upload[]>([]);
+  const [favorites, setFavorites] = React.useState<Set<string>>(new Set());
+  const [filter, setFilter] = React.useState<FilterKey>('all');
+  const [userId, setUserId] = React.useState<string | null>(null);
+
+  // Resolve current user
+  React.useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => setUserId(data.user?.id ?? null));
+  }, []);
+
+  // Load event metadata
+  React.useEffect(() => {
+    supabase
+      .from('events')
+      .select('id, name')
+      .eq('id', id)
+      .maybeSingle()
+      .then(({ data }) => setEvent(data as EventRow | null));
+  }, [id]);
+
+  // Load uploads + subscribe to realtime inserts
+  React.useEffect(() => {
+    let mounted = true;
+    supabase
+      .from('uploads')
+      .select('*')
+      .eq('event_id', id)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (mounted && data) setUploads(data as Upload[]);
+      });
+
+    const channel = supabase
+      .channel(`uploads:${id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'uploads',
+          filter: `event_id=eq.${id}`,
+        },
+        (payload) => {
+          const row = payload.new as Upload;
+          setUploads((prev) =>
+            prev.some((u) => u.id === row.id) ? prev : [row, ...prev],
+          );
+        },
+      )
+      .subscribe();
+
+    return () => {
+      mounted = false;
+      supabase.removeChannel(channel);
+    };
+  }, [id]);
+
+  // Load favorites for this user (across all uploads in event)
+  React.useEffect(() => {
+    if (!userId || uploads.length === 0) return;
+    const ids = uploads.map((u) => u.id);
+    supabase
+      .from('favorites')
+      .select('upload_id')
+      .eq('user_id', userId)
+      .in('upload_id', ids)
+      .then(({ data }) => {
+        if (data) setFavorites(new Set(data.map((r) => r.upload_id as string)));
+      });
+  }, [userId, uploads]);
+
+  async function toggleFavorite(uploadId: string) {
+    if (!userId) {
+      alert('Entre na sua conta para favoritar fotos.');
+      return;
+    }
+    const isFav = favorites.has(uploadId);
+    // Optimistic
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (isFav) next.delete(uploadId);
+      else next.add(uploadId);
+      return next;
+    });
+    if (isFav) {
+      await supabase
+        .from('favorites')
+        .delete()
+        .eq('user_id', userId)
+        .eq('upload_id', uploadId);
+    } else {
+      await supabase
+        .from('favorites')
+        .insert({ user_id: userId, upload_id: uploadId });
+    }
+  }
+
+  const photoCount = uploads.filter((u) => u.file_type === 'photo').length;
+  const videoCount = uploads.filter((u) => u.file_type === 'video').length;
+  const totalBytes = uploads.reduce((s, u) => s + (u.file_size ?? 0), 0);
+
+  const filtered = uploads.filter((u) => {
+    if (filter === 'photos') return u.file_type === 'photo';
+    if (filter === 'videos') return u.file_type === 'video';
+    if (filter === 'favorites') return favorites.has(u.id);
+    return true;
+  });
+
+  // Group by hour bucket
+  const groups = React.useMemo(() => {
+    const map = new Map<string, { label: string; date: Date; items: Upload[] }>();
+    for (const u of filtered) {
+      const b = bucketKey(u.created_at);
+      const existing = map.get(b.key);
+      if (existing) existing.items.push(u);
+      else map.set(b.key, { label: b.label, date: b.date, items: [u] });
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => b.date.getTime() - a.date.getTime(),
+    );
+  }, [filtered]);
+
+  const filters: { k: FilterKey; t: string }[] = [
+    { k: 'all', t: `Tudo · ${uploads.length}` },
+    { k: 'photos', t: `Fotos · ${photoCount}` },
+    { k: 'videos', t: `Vídeos · ${videoCount}` },
+    { k: 'favorites', t: `Favoritas · ${favorites.size}` },
+  ];
+
+  return (
+    <MobileShell className="overflow-auto">
+      <div className="px-6 pt-14 pb-3 flex items-center justify-between">
+        <button onClick={() => nav({ to: '/app' })} className="p-1">
+          {Icon.arrowL(20)}
+        </button>
+        <span className="font-mono text-[11px] text-ink-3 flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />
+          Ao vivo · sincronizando
+        </span>
+        <span className="w-7" />
+      </div>
+
+      <div className="px-6 pt-2 pb-5">
+        <h1 className="display text-[32px] m-0">{event?.name ?? '...'}</h1>
+        <div className="flex items-center gap-3.5 mt-1.5 text-[12.5px] text-ink-2">
+          <span>{photoCount} fotos</span>
+          <span className="w-[3px] h-[3px] rounded-full bg-ink-3" />
+          <span>{videoCount} vídeos</span>
+          <span className="w-[3px] h-[3px] rounded-full bg-ink-3" />
+          <span>~{formatBytes(totalBytes)} no Drive</span>
+        </div>
+      </div>
+
+      <div className="px-6 pb-4 flex gap-2 overflow-x-auto">
+        {filters.map((f) => (
+          <button
+            key={f.k}
+            onClick={() => setFilter(f.k)}
+            className={cx(
+              'px-3.5 py-2 rounded-full text-[12px] whitespace-nowrap flex-shrink-0',
+              filter === f.k
+                ? 'bg-ink text-bone'
+                : 'border border-line-2 text-ink-2',
+            )}
+          >
+            {f.t}
+          </button>
+        ))}
+      </div>
+
+      {groups.length === 0 && (
+        <div className="px-6 py-16 text-center">
+          <div className="eyebrow mb-2">Galeria vazia</div>
+          <p className="text-[14px] text-ink-2">
+            Assim que os convidados começarem a enviar fotos, elas aparecem aqui em tempo real.
+          </p>
+        </div>
+      )}
+
+      {groups.map((g) => (
+        <React.Fragment key={g.date.toISOString()}>
+          <div className="px-6 pt-3 pb-2 flex items-baseline justify-between">
+            <span className="eyebrow">{g.label}</span>
+            <span className="font-mono text-[10px] text-ink-3">
+              {g.date.toLocaleString('pt-BR', {
+                day: '2-digit',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          </div>
+          <div className="px-6 pb-3 grid grid-cols-3 gap-1">
+            {g.items.map((u) => {
+              const isVideo = u.file_type === 'video';
+              const isFav = favorites.has(u.id);
+              return (
+                <div key={u.id} className="relative group">
+                  <div className="aspect-square rounded-[4px] overflow-hidden bg-line/40">
+                    {u.drive_thumbnail_url ? (
+                      <img
+                        src={u.drive_thumbnail_url}
+                        alt={u.filename}
+                        loading="lazy"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center text-ink-3">
+                        {isVideo ? Icon.video(22) : Icon.camera(22)}
+                      </div>
+                    )}
+                  </div>
+                  {isVideo && (
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 bg-black/60 text-white text-[10px] rounded font-mono">
+                      VID
+                    </span>
+                  )}
+                  <button
+                    onClick={() => toggleFavorite(u.id)}
+                    aria-label={isFav ? 'Remover dos favoritos' : 'Favoritar'}
+                    className={cx(
+                      'absolute bottom-1.5 right-1.5 rounded-full p-[5px] transition',
+                      isFav
+                        ? 'bg-bone text-accent-ink'
+                        : 'bg-black/45 text-white opacity-0 group-hover:opacity-100',
+                    )}
+                  >
+                    {Icon.heart(12)}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </React.Fragment>
+      ))}
+
+      <div className="h-24" />
+
+      <div className="fixed bottom-7 inset-x-0 flex justify-center pointer-events-none">
+        <Link
+          to="/app/event/$id/slideshow"
+          params={{ id }}
+          className="pointer-events-auto"
+        >
+          <PrimaryButton className="!px-[22px] shadow-cta">
+            <span className="w-1.5 h-1.5 rounded-full bg-accent" /> Iniciar slideshow do
+            telão
+          </PrimaryButton>
+        </Link>
+      </div>
+    </MobileShell>
+  );
+}
