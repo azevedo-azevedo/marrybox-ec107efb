@@ -64,6 +64,146 @@ function bucketKey(iso: string): { key: string; label: string; date: Date } {
   };
 }
 
+function largeThumbnail(url: string): string {
+  // Drive thumbnail URLs end with =s<size> — swap for a larger version
+  return url.replace(/=s\d+$/, '=s1600');
+}
+
+function Lightbox({
+  upload,
+  isFav,
+  allUploads,
+  onClose,
+  onNavigate,
+  onToggleFav,
+}: {
+  upload: Upload;
+  isFav: boolean;
+  allUploads: Upload[];
+  onClose: () => void;
+  onNavigate: (u: Upload) => void;
+  onToggleFav: () => void;
+}) {
+  const idx = allUploads.findIndex((u) => u.id === upload.id);
+  const hasPrev = idx > 0;
+  const hasNext = idx < allUploads.length - 1;
+  const isVideo = upload.file_type === 'video';
+  const imgSrc = upload.drive_thumbnail_url ? largeThumbnail(upload.drive_thumbnail_url) : null;
+  const driveUrl = upload.drive_file_id
+    ? `https://drive.google.com/file/d/${upload.drive_file_id}/view`
+    : null;
+
+  // Close on Escape key
+  React.useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowLeft' && hasPrev) onNavigate(allUploads[idx - 1]);
+      if (e.key === 'ArrowRight' && hasNext) onNavigate(allUploads[idx + 1]);
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [idx, hasPrev, hasNext, allUploads, onClose, onNavigate]);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/90 flex flex-col" onClick={onClose}>
+      {/* Top bar */}
+      <div
+        className="flex items-center justify-between px-4 pt-safe pt-4 pb-3 flex-shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button onClick={onClose} className="p-2 text-white/80">
+          {Icon.arrowL(20)}
+        </button>
+        <div className="font-mono text-[10px] text-white/40 tracking-[0.14em]">
+          {idx + 1} / {allUploads.length}
+        </div>
+        <button
+          onClick={onToggleFav}
+          className={cx('p-2 transition', isFav ? 'text-accent-ink' : 'text-white/60')}
+        >
+          {Icon.heart(20)}
+        </button>
+      </div>
+
+      {/* Media area */}
+      <div className="flex-1 flex items-center justify-center relative" onClick={(e) => e.stopPropagation()}>
+        {hasPrev && (
+          <button
+            onClick={() => onNavigate(allUploads[idx - 1])}
+            className="absolute left-3 z-10 p-3 text-white/70 bg-black/30 rounded-full"
+          >
+            {Icon.arrowL(18)}
+          </button>
+        )}
+
+        {isVideo ? (
+          <div className="flex flex-col items-center gap-5 px-8 text-center">
+            <div className="w-20 h-20 rounded-full bg-white/10 flex items-center justify-center text-white">
+              {Icon.video(36)}
+            </div>
+            <div className="text-white/80 text-[14px] leading-[1.55]">
+              Vídeos não podem ser reproduzidos aqui.<br />
+              Acesse o Google Drive para assistir.
+            </div>
+            {driveUrl && (
+              <a
+                href={driveUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-5 py-2.5 rounded-full bg-white text-ink text-[14px] font-medium"
+                onClick={(e) => e.stopPropagation()}
+              >
+                Abrir no Drive
+              </a>
+            )}
+          </div>
+        ) : imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={upload.filename}
+            className="max-w-full max-h-full object-contain"
+            style={{ maxHeight: 'calc(100vh - 200px)' }}
+          />
+        ) : (
+          <div className="flex flex-col items-center gap-3 text-white/40">
+            {Icon.camera(40)}
+            <span className="text-[13px]">Sem pré-visualização</span>
+          </div>
+        )}
+
+        {hasNext && (
+          <button
+            onClick={() => onNavigate(allUploads[idx + 1])}
+            className="absolute right-3 z-10 p-3 text-white/70 bg-black/30 rounded-full"
+          >
+            {Icon.arrowR(18)}
+          </button>
+        )}
+      </div>
+
+      {/* Info bar */}
+      {(upload.uploader_name || upload.message || upload.filename) && (
+        <div
+          className="px-5 py-4 flex-shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {upload.uploader_name && (
+            <div className="font-mono text-[10px] text-white/50 tracking-[0.14em] uppercase mb-1">
+              {upload.uploader_name}
+            </div>
+          )}
+          {upload.message && (
+            <div className="text-white text-[15px] leading-[1.5]">"{upload.message}"</div>
+          )}
+          {!upload.message && upload.filename && (
+            <div className="text-white/40 text-[12px] truncate">{upload.filename}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GalleryPage() {
   const nav = useNavigate();
   const { id } = Route.useParams();
@@ -73,6 +213,7 @@ function GalleryPage() {
   const [favorites, setFavorites] = React.useState<Set<string>>(new Set());
   const [filter, setFilter] = React.useState<FilterKey>('all');
   const [userId, setUserId] = React.useState<string | null>(null);
+  const [lightbox, setLightbox] = React.useState<Upload | null>(null);
 
   // Resolve current user
   React.useEffect(() => {
@@ -283,7 +424,10 @@ function GalleryPage() {
               const isFav = favorites.has(u.id);
               return (
                 <div key={u.id} className="relative group">
-                  <div className="aspect-square rounded-[4px] overflow-hidden bg-line/40">
+                  <button
+                    onClick={() => setLightbox(u)}
+                    className="w-full aspect-square rounded-[4px] overflow-hidden bg-line/40 block"
+                  >
                     {u.drive_thumbnail_url ? (
                       <img
                         src={u.drive_thumbnail_url}
@@ -296,9 +440,9 @@ function GalleryPage() {
                         {isVideo ? Icon.video(22) : Icon.camera(22)}
                       </div>
                     )}
-                  </div>
+                  </button>
                   {isVideo && (
-                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 bg-black/60 text-white text-[10px] rounded font-mono">
+                    <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 bg-black/60 text-white text-[10px] rounded font-mono pointer-events-none">
                       VID
                     </span>
                   )}
@@ -322,6 +466,18 @@ function GalleryPage() {
       ))}
 
       <div className="h-24" />
+
+      {/* Lightbox */}
+      {lightbox && (
+        <Lightbox
+          upload={lightbox}
+          isFav={favorites.has(lightbox.id)}
+          allUploads={filtered}
+          onClose={() => setLightbox(null)}
+          onNavigate={(u) => setLightbox(u)}
+          onToggleFav={() => toggleFavorite(lightbox.id)}
+        />
+      )}
 
       <div className="fixed bottom-7 inset-x-0 flex justify-center pointer-events-none">
         <Link
