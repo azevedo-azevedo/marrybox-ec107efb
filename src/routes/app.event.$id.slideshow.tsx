@@ -4,6 +4,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Monogram } from '@/components/marrybox/Logo';
 import { supabase } from '@/integrations/supabase/client';
 import { cx } from '@/lib/cx';
+import { getGoogleAccessToken } from '@/server/drive.functions';
 
 export const Route = createFileRoute('/app/event/$id/slideshow')({
   head: () => ({
@@ -33,6 +34,8 @@ type Upload = {
   created_at: string;
 };
 
+const PHOTO_DURATION_MS = 8000;
+
 function formatSlideshowDate(d: string | null) {
   if (!d) return '';
   const [y, m, day] = d.split('-').map(Number);
@@ -46,6 +49,11 @@ function SlideshowPage() {
   const [event, setEvent] = React.useState<EventRow | null>(null);
   const [uploads, setUploads] = React.useState<Upload[]>([]);
   const [featuredIdx, setFeaturedIdx] = React.useState(0);
+  const [googleToken, setGoogleToken] = React.useState<string | null>(null);
+  const [videoBlobUrls, setVideoBlobUrls] = React.useState<Map<string, string>>(new Map());
+  const [loadingVideo, setLoadingVideo] = React.useState(false);
+  const blobUrlsRef = React.useRef<string[]>([]);
+  const photoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Load event
   React.useEffect(() => {
@@ -90,31 +98,80 @@ function SlideshowPage() {
     };
   }, [id]);
 
-  // Cycle featured photo every 8 seconds
+  // Get Google access token for video playback
   React.useEffect(() => {
-    const photos = uploads.filter((u) => u.drive_thumbnail_url);
-    if (photos.length < 2) return;
-    const timer = setInterval(() => {
-      setFeaturedIdx((i) => (i + 1) % photos.length);
-    }, 8000);
-    return () => clearInterval(timer);
-  }, [uploads]);
+    getGoogleAccessToken().then(({ accessToken }) => {
+      setGoogleToken(accessToken);
+    }).catch(() => {});
+  }, []);
 
-  const photos = uploads.filter((u) => u.drive_thumbnail_url);
-  const featured = photos[featuredIdx % Math.max(photos.length, 1)] ?? null;
+  // Cleanup blob URLs on unmount
+  React.useEffect(() => {
+    return () => {
+      blobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  const allMedia = uploads.filter(
+    (u) => u.drive_thumbnail_url || (u.file_type === 'video' && u.drive_file_id),
+  );
+  const featured = allMedia[featuredIdx % Math.max(allMedia.length, 1)] ?? null;
+  const isVideo = featured?.file_type === 'video';
   const recent = uploads.slice(0, 5);
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const eventUrl = event ? `${origin}/e/${event.slug}` : '';
   const total = uploads.length;
-  const isVideo = featured?.file_type === 'video';
+
+  function advance() {
+    if (allMedia.length < 2) return;
+    setFeaturedIdx((i) => (i + 1) % allMedia.length);
+  }
+
+  // Photo auto-advance timer
+  React.useEffect(() => {
+    if (isVideo || allMedia.length < 2) return;
+    photoTimerRef.current = setTimeout(advance, PHOTO_DURATION_MS);
+    return () => {
+      if (photoTimerRef.current) clearTimeout(photoTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [featuredIdx, isVideo, allMedia.length]);
+
+  // Fetch video as Blob URL when featured changes to a video
+  React.useEffect(() => {
+    if (!isVideo || !featured?.drive_file_id || !googleToken) return;
+    const fileId = featured.drive_file_id;
+    if (videoBlobUrls.has(fileId)) return;
+
+    setLoadingVideo(true);
+    fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+      headers: { Authorization: `Bearer ${googleToken}` },
+    })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        blobUrlsRef.current.push(url);
+        setVideoBlobUrls((prev) => new Map(prev).set(fileId, url));
+      })
+      .catch(() => {
+        // If video fetch fails, advance to next slide
+        setTimeout(advance, 500);
+      })
+      .finally(() => setLoadingVideo(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [featured?.id, googleToken]);
+
+  const videoSrc =
+    isVideo && featured?.drive_file_id
+      ? (videoBlobUrls.get(featured.drive_file_id) ?? null)
+      : null;
 
   return (
     <div className="h-screen w-screen relative overflow-hidden bg-[#0E0C0A] text-white">
-      {/* Blurred background — fills the screen, hides letterbox bars */}
+      {/* Blurred background */}
       {featured?.drive_thumbnail_url && (
         <div
-          key={`bg-${featured.id}`}
-          className="absolute inset-0 transition-opacity duration-1000"
+          className="absolute inset-0"
           style={{
             backgroundImage: `url(${featured.drive_thumbnail_url})`,
             backgroundSize: 'cover',
@@ -126,42 +183,55 @@ function SlideshowPage() {
       )}
       {!featured?.drive_thumbnail_url && <div className="absolute inset-0 bg-[#1a1714]" />}
 
-      {/* Gradient overlay — top and bottom fade */}
+      {/* Gradient overlays */}
       <div
         className="absolute inset-0"
         style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0) 60%, rgba(0,0,0,0.8) 100%)' }}
       />
 
-      {/* Centered featured media — correct aspect ratio, no stretch */}
+      {/* Centered featured media */}
       <div className="absolute inset-0 flex items-center justify-center px-4">
-        {featured?.drive_thumbnail_url && !isVideo && (
+        {isVideo ? (
+          videoSrc ? (
+            <video
+              key={featured?.id}
+              src={videoSrc}
+              autoPlay
+              muted
+              playsInline
+              className="max-w-full object-contain rounded-lg shadow-2xl"
+              style={{ maxHeight: 'calc(100vh - 180px)' }}
+              onEnded={advance}
+              onError={advance}
+            />
+          ) : (
+            <div className="flex items-center gap-3 text-white/50">
+              {loadingVideo ? (
+                <>
+                  <div className="w-5 h-5 border-2 border-white/30 border-t-white/60 rounded-full animate-spin" />
+                  <span className="text-[14px]">Carregando vídeo…</span>
+                </>
+              ) : (
+                <span className="text-[14px]">Sem pré-visualização</span>
+              )}
+            </div>
+          )
+        ) : featured?.drive_thumbnail_url ? (
           <img
-            key={`main-${featured.id}`}
+            key={featured.id}
             src={featured.drive_thumbnail_url.replace(/=s\d+$/, '=s1600')}
             alt=""
-            className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
-            style={{ maxHeight: 'calc(100vh - 180px)', transition: 'opacity 0.8s ease' }}
+            className="max-w-full object-contain rounded-lg shadow-2xl"
+            style={{ maxHeight: 'calc(100vh - 180px)' }}
           />
-        )}
-        {featured?.drive_file_id && isVideo && (
-          <iframe
-            key={`vid-${featured.id}`}
-            src={`https://drive.google.com/file/d/${featured.drive_file_id}/preview`}
-            className="rounded-lg shadow-2xl"
-            style={{ width: 'min(100%, 177.8vh)', height: 'min(56.25vw, calc(100vh - 180px))' }}
-            allow="autoplay"
-            title={featured.filename}
-          />
-        )}
+        ) : null}
       </div>
 
       {/* Top left — logo + event */}
-      <div className="absolute top-8 left-10 flex items-center gap-3.5 text-white">
+      <div className="absolute top-8 left-10 flex items-center gap-3.5 text-white z-10">
         <Monogram size={40} color="#fff" />
         <div>
-          <div className="display text-[22px] leading-none">
-            {event?.name ?? '…'}
-          </div>
+          <div className="display text-[22px] leading-none">{event?.name ?? '…'}</div>
           <div className="font-mono text-[10px] tracking-[0.18em] opacity-70 mt-1">
             {formatSlideshowDate(event?.event_date ?? null)}
           </div>
@@ -169,7 +239,7 @@ function SlideshowPage() {
       </div>
 
       {/* Top right — live count */}
-      <div className="absolute top-8 right-10 text-white text-right">
+      <div className="absolute top-8 right-10 text-white text-right z-10">
         <div className="font-mono text-[11px] tracking-[0.18em] opacity-70">● AO VIVO</div>
         <div className="display text-[28px] mt-0.5">
           {total} {total === 1 ? 'momento' : 'momentos'}
@@ -177,9 +247,9 @@ function SlideshowPage() {
         <div className="text-[11px] opacity-70">e contando…</div>
       </div>
 
-      {/* Bottom left — current photo info */}
+      {/* Bottom left — uploader info */}
       {featured && (featured.uploader_name || featured.message) && (
-        <div className="absolute bottom-8 left-10 text-white max-w-[40vw]">
+        <div className="absolute bottom-8 left-10 text-white max-w-[40vw] z-10">
           {featured.uploader_name && (
             <div className="font-mono text-[10px] tracking-[0.18em] opacity-60 uppercase">
               Por · {featured.uploader_name}
@@ -194,7 +264,7 @@ function SlideshowPage() {
       )}
 
       {/* Bottom right — thumbnail strip */}
-      <div className="absolute bottom-8 right-10 flex gap-2">
+      <div className={cx('absolute bottom-8 right-10 flex gap-2 z-10', recent.length === 0 && 'hidden')}>
         {recent.map((u, i) => (
           <div
             key={u.id}
@@ -203,16 +273,16 @@ function SlideshowPage() {
               i === 0 ? 'opacity-100' : 'opacity-50',
             )}
           >
-            {u.drive_thumbnail_url ? (
+            {u.drive_thumbnail_url && (
               <img src={u.drive_thumbnail_url} alt="" className="w-full h-full object-cover" />
-            ) : null}
+            )}
           </div>
         ))}
       </div>
 
-      {/* Bottom center — real QR code */}
+      {/* Bottom center — QR code */}
       {event && (
-        <div className="absolute bottom-7 left-1/2 -translate-x-1/2 bg-white/95 rounded-[14px] px-3.5 py-2.5 flex items-center gap-3">
+        <div className="absolute bottom-7 left-1/2 -translate-x-1/2 bg-white/95 rounded-[14px] px-3.5 py-2.5 flex items-center gap-3 z-10">
           <div className="w-14 h-14 bg-white rounded-md p-1 flex items-center justify-center">
             <QRCodeSVG
               value={eventUrl}

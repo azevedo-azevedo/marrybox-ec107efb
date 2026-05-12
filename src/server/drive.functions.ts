@@ -137,6 +137,20 @@ export const provisionEventDriveFolders = createServerFn({ method: 'POST' })
     };
   });
 
+export const getGoogleAccessToken = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const { userId } = context;
+    const { data: userRow } = await supabaseAdmin
+      .from('users')
+      .select('google_refresh_token')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!userRow?.google_refresh_token) return { accessToken: null as string | null };
+    const refreshed = await refreshGoogleAccessToken(userRow.google_refresh_token);
+    return { accessToken: refreshed.access_token as string };
+  });
+
 export const refreshEventThumbnails = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ eventId: z.string().uuid() }).parse)
