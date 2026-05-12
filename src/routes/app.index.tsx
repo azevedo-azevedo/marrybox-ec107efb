@@ -9,6 +9,7 @@ import {
 } from '@/components/marrybox/primitives';
 import { cx } from '@/lib/cx';
 import { supabase } from '@/integrations/supabase/client';
+import { provisionEventDriveFolders } from '@/server/drive.functions';
 
 export const Route = createFileRoute('/app/')({
   head: () => ({
@@ -28,6 +29,7 @@ type EventRow = {
   location: string | null;
   is_active: boolean;
   qr_shared: boolean;
+  drive_folder_id: string | null;
   created_at: string;
 };
 
@@ -78,6 +80,7 @@ function DashboardPage() {
     photos: 0,
     videos: 0,
   });
+  const [provisioning, setProvisioning] = React.useState(false);
 
   // Load profile + events
   React.useEffect(() => {
@@ -96,7 +99,7 @@ function DashboardPage() {
           .maybeSingle(),
         supabase
           .from('events')
-          .select('id, name, slug, event_date, location, is_active, qr_shared, created_at')
+          .select('id, name, slug, event_date, location, is_active, qr_shared, drive_folder_id, created_at')
           .eq('user_id', auth.user.id)
           .order('created_at', { ascending: false }),
       ]);
@@ -142,18 +145,51 @@ function DashboardPage() {
 
   const countdown = event ? daysDiff(event.event_date) : null;
 
+  async function handleProvision() {
+    if (!event || provisioning) return;
+    setProvisioning(true);
+    try {
+      await provisionEventDriveFolders({ data: { eventId: event.id } });
+      const { data: auth } = await supabase.auth.getUser();
+      if (auth.user) {
+        const { data: updatedEvs } = await supabase
+          .from('events')
+          .select('id, name, slug, event_date, location, is_active, qr_shared, drive_folder_id, created_at')
+          .eq('user_id', auth.user.id)
+          .order('created_at', { ascending: false });
+        if (updatedEvs) setEvents(updatedEvs as EventRow[]);
+      }
+    } catch (e) {
+      console.error('Provisioning failed', e);
+      alert('Falha ao criar pasta no Drive. Tente novamente.');
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
   const checklist = React.useMemo(() => {
+    const driveConnected = !!profile?.google_access_token;
+    const driveFolderReady = !!event?.drive_folder_id;
     return [
       { d: !!profile, t: 'Conta criada' },
       {
-        d: !!profile?.google_access_token,
+        d: driveConnected,
         t: 'Google Drive conectado',
-        action: profile?.google_access_token ? undefined : () => nav({ to: '/onboarding' }),
+        action: driveConnected ? undefined : () => nav({ to: '/onboarding' }),
       },
       {
         d: !!event,
         t: event ? `Evento "${event.name}" criado` : 'Criar primeiro evento',
         action: event ? undefined : () => nav({ to: '/app/new' }),
+      },
+      {
+        d: driveFolderReady,
+        t: driveFolderReady
+          ? 'Pasta no Drive pronta'
+          : provisioning
+            ? 'Criando pasta no Drive…'
+            : 'Criar pasta no Drive',
+        action: event && !driveFolderReady && !provisioning ? handleProvision : undefined,
       },
       {
         d: !!event?.qr_shared,
@@ -166,7 +202,8 @@ function DashboardPage() {
       { d: false, t: 'Testar a câmera no celular' },
       { d: false, t: 'Configurar slideshow do telão' },
     ];
-  }, [profile, event, nav]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, event, nav, provisioning]);
 
   return (
     <MobileShell className="overflow-auto">
