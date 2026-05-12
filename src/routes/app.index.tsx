@@ -81,6 +81,7 @@ function DashboardPage() {
     videos: 0,
   });
   const [provisioning, setProvisioning] = React.useState(false);
+  const [togglingActive, setTogglingActive] = React.useState(false);
 
   // Load profile + events
   React.useEffect(() => {
@@ -167,6 +168,17 @@ function DashboardPage() {
     }
   }
 
+  async function toggleActive() {
+    if (!event || togglingActive) return;
+    const next = !event.is_active;
+    setTogglingActive(true);
+    setEvents((prev) =>
+      prev.map((e) => (e.id === event.id ? { ...e, is_active: next } : e)),
+    );
+    await supabase.from('events').update({ is_active: next }).eq('id', event.id);
+    setTogglingActive(false);
+  }
+
   const checklist = React.useMemo(() => {
     const driveConnected = !!profile?.google_access_token;
     const driveFolderReady = !!event?.drive_folder_id;
@@ -250,9 +262,24 @@ function DashboardPage() {
         <div className="px-6">
           <div className="bg-surface border border-line rounded-[18px] p-5 relative overflow-hidden">
             <div className="flex items-center justify-between mb-4">
-              <span className="font-mono text-[10px] px-2 py-1 rounded-full bg-accent-bg text-accent-ink tracking-[0.12em]">
-                ● {event.is_active ? 'ATIVO' : 'INATIVO'}
-              </span>
+              <button
+                onClick={toggleActive}
+                disabled={togglingActive}
+                className="font-mono text-[10px] px-2.5 py-1 rounded-full tracking-[0.12em] transition-colors flex items-center gap-1.5 disabled:opacity-60"
+                style={
+                  event.is_active
+                    ? { background: 'var(--color-accent-bg)', color: 'var(--color-accent-ink)' }
+                    : { background: 'var(--color-line)', color: 'var(--color-ink-2)' }
+                }
+              >
+                <span
+                  className={cx(
+                    'w-1.5 h-1.5 rounded-full',
+                    event.is_active ? 'bg-accent-ink' : 'bg-ink-3',
+                  )}
+                />
+                {togglingActive ? '…' : event.is_active ? 'ATIVO' : 'INATIVO'}
+              </button>
               <button className="p-1 text-ink-2">{Icon.more(16)}</button>
             </div>
             <div className="display text-[30px] leading-[1.05]">{event.name}</div>
