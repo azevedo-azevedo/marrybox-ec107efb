@@ -8,6 +8,7 @@ import { Icon } from '@/components/marrybox/Icon';
 import { PrimaryButton, MobileShell } from '@/components/marrybox/primitives';
 import { cx } from '@/lib/cx';
 import { supabase } from '@/integrations/supabase/client';
+import { refreshEventThumbnails } from '@/server/drive.functions';
 
 export const Route = createFileRoute('/app/event/$id/')({
   head: () => ({
@@ -96,8 +97,24 @@ function GalleryPage() {
       .select('*')
       .eq('event_id', id)
       .order('created_at', { ascending: false })
-      .then(({ data }) => {
-        if (mounted && data) setUploads(data as Upload[]);
+      .then(async ({ data }) => {
+        if (!mounted) return;
+        if (data) setUploads(data as Upload[]);
+        // Refresh Drive thumbnails for uploads that don't have one yet
+        const hasMissing = data?.some((u) => u.drive_file_id && !u.drive_thumbnail_url);
+        if (hasMissing) {
+          try {
+            await refreshEventThumbnails({ data: { eventId: id } });
+            const { data: refreshed } = await supabase
+              .from('uploads')
+              .select('*')
+              .eq('event_id', id)
+              .order('created_at', { ascending: false });
+            if (mounted && refreshed) setUploads(refreshed as Upload[]);
+          } catch {
+            // non-critical — thumbnails just won't show yet
+          }
+        }
       });
 
     const channel = supabase

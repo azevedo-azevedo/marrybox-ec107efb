@@ -39,6 +39,7 @@ function EventQRPage() {
   const [event, setEvent] = React.useState<EventRow | null>(null);
   const [loading, setLoading] = React.useState(true);
   const qrCardRef = React.useRef<HTMLDivElement>(null);
+  const qrSvgRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
     supabase
@@ -61,7 +62,7 @@ function EventQRPage() {
     : '';
 
   function downloadPng() {
-    const svg = qrCardRef.current?.querySelector('svg');
+    const svg = qrSvgRef.current?.querySelector('svg');
     if (!svg || !event) return;
     const xml = new XMLSerializer().serializeToString(svg);
     const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
@@ -170,7 +171,7 @@ function EventQRPage() {
         <div className="font-mono text-[11px] text-ink-2 tracking-[0.18em] mt-1">
           {formatLongDate(event?.event_date ?? null).toUpperCase()}
         </div>
-        <div className="mt-5 flex justify-center">
+        <div ref={qrSvgRef} className="mt-5 flex justify-center">
           {event ? (
             <QRCodeSVG
               value={eventUrl}

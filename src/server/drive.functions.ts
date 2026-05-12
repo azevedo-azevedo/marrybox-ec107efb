@@ -136,3 +136,54 @@ export const provisionEventDriveFolders = createServerFn({ method: 'POST' })
       videosFolderId: videosId,
     };
   });
+
+export const refreshEventThumbnails = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ eventId: z.string().uuid() }).parse)
+  .handler(async ({ data, context }) => {
+    const { userId } = context;
+
+    const { data: pending } = await supabaseAdmin
+      .from('uploads')
+      .select('id, drive_file_id')
+      .eq('event_id', data.eventId)
+      .is('drive_thumbnail_url', null)
+      .not('drive_file_id', 'is', null);
+
+    if (!pending?.length) return { updated: 0 };
+
+    const { data: userRow } = await supabaseAdmin
+      .from('users')
+      .select('google_refresh_token')
+      .eq('id', userId)
+      .maybeSingle();
+    if (!userRow?.google_refresh_token) return { updated: 0 };
+
+    const refreshed = await refreshGoogleAccessToken(userRow.google_refresh_token);
+    const token = refreshed.access_token;
+
+    let updated = 0;
+    for (const upload of pending) {
+      if (!upload.drive_file_id) continue;
+      try {
+        const res = await fetch(
+          `${DRIVE_API}/files/${upload.drive_file_id}?fields=thumbnailLink`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        if (!res.ok) continue;
+        const file = await res.json();
+        const thumbnailLink = (file.thumbnailLink as string | undefined) ?? null;
+        if (thumbnailLink) {
+          await supabaseAdmin
+            .from('uploads')
+            .update({ drive_thumbnail_url: thumbnailLink })
+            .eq('id', upload.id);
+          updated++;
+        }
+      } catch {
+        // ignore per-item failures
+      }
+    }
+
+    return { updated };
+  });
