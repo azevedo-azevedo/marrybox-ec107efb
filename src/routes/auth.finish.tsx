@@ -27,6 +27,18 @@ function AuthFinishPage() {
         setError(error.message);
         return;
       }
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        const { data: profile } = await supabase
+          .from('users')
+          .select('google_refresh_token')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (profile?.google_refresh_token) {
+          nav({ to: '/app' });
+          return;
+        }
+      }
       nav({ to: '/onboarding' });
     })();
   }, [nav]);
