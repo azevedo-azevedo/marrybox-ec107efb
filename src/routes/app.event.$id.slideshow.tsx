@@ -106,26 +106,54 @@ function SlideshowPage() {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const eventUrl = event ? `${origin}/e/${event.slug}` : '';
   const total = uploads.length;
+  const isVideo = featured?.file_type === 'video';
 
   return (
     <div className="h-screen w-screen relative overflow-hidden bg-[#0E0C0A] text-white">
-      {/* Featured photo */}
-      {featured?.drive_thumbnail_url ? (
-        <img
-          key={featured.id}
-          src={featured.drive_thumbnail_url}
-          alt=""
-          className="absolute inset-0 w-full h-full object-cover opacity-80"
+      {/* Blurred background — fills the screen, hides letterbox bars */}
+      {featured?.drive_thumbnail_url && (
+        <div
+          key={`bg-${featured.id}`}
+          className="absolute inset-0 transition-opacity duration-1000"
+          style={{
+            backgroundImage: `url(${featured.drive_thumbnail_url})`,
+            backgroundSize: 'cover',
+            backgroundPosition: 'center',
+            filter: 'blur(32px) brightness(0.35)',
+            transform: 'scale(1.1)',
+          }}
         />
-      ) : (
-        <div className="absolute inset-0 bg-[#1a1714]" />
       )}
+      {!featured?.drive_thumbnail_url && <div className="absolute inset-0 bg-[#1a1714]" />}
 
-      {/* Gradient overlay */}
+      {/* Gradient overlay — top and bottom fade */}
       <div
         className="absolute inset-0"
-        style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.35) 0%, rgba(0,0,0,0) 40%, rgba(0,0,0,0) 55%, rgba(0,0,0,0.75) 100%)' }}
+        style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0) 30%, rgba(0,0,0,0) 60%, rgba(0,0,0,0.8) 100%)' }}
       />
+
+      {/* Centered featured media — correct aspect ratio, no stretch */}
+      <div className="absolute inset-0 flex items-center justify-center px-4">
+        {featured?.drive_thumbnail_url && !isVideo && (
+          <img
+            key={`main-${featured.id}`}
+            src={featured.drive_thumbnail_url.replace(/=s\d+$/, '=s1600')}
+            alt=""
+            className="max-w-full max-h-full object-contain rounded-lg shadow-2xl"
+            style={{ maxHeight: 'calc(100vh - 180px)', transition: 'opacity 0.8s ease' }}
+          />
+        )}
+        {featured?.drive_file_id && isVideo && (
+          <iframe
+            key={`vid-${featured.id}`}
+            src={`https://drive.google.com/file/d/${featured.drive_file_id}/preview`}
+            className="rounded-lg shadow-2xl"
+            style={{ width: 'min(100%, 177.8vh)', height: 'min(56.25vw, calc(100vh - 180px))' }}
+            allow="autoplay"
+            title={featured.filename}
+          />
+        )}
+      </div>
 
       {/* Top left — logo + event */}
       <div className="absolute top-8 left-10 flex items-center gap-3.5 text-white">
