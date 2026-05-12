@@ -136,21 +136,22 @@ function Lightbox({
           </button>
         )}
 
-        {isVideo ? (
-          <div className="flex flex-col items-center gap-5 px-8 text-center">
-            <div className="w-20 h-20 rounded-full bg-white/10 flex items-center justify-center text-white">
-              {Icon.video(36)}
-            </div>
-            <div className="text-white/80 text-[14px] leading-[1.55]">
-              Vídeos não podem ser reproduzidos aqui.<br />
-              Acesse o Google Drive para assistir.
-            </div>
+        {isVideo && upload.drive_file_id ? (
+          <div className="w-full flex flex-col items-center gap-3" style={{ maxHeight: 'calc(100vh - 200px)' }}>
+            <iframe
+              src={`https://drive.google.com/file/d/${upload.drive_file_id}/preview`}
+              className="w-full rounded-lg"
+              style={{ height: 'min(56.25vw, calc(100vh - 260px))' }}
+              allow="autoplay"
+              title={upload.filename}
+              onClick={(e) => e.stopPropagation()}
+            />
             {driveUrl && (
               <a
                 href={driveUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="px-5 py-2.5 rounded-full bg-white text-ink text-[14px] font-medium"
+                className="text-white/50 text-[12px] underline underline-offset-2"
                 onClick={(e) => e.stopPropagation()}
               >
                 Abrir no Drive
