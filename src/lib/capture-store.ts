@@ -35,6 +35,16 @@ export function getLastCount() {
   return lastCount;
 }
 
+type LastFile = { name: string; size: number };
+let lastFile: LastFile | null = null;
+
+export function setLastFile(f: LastFile) {
+  lastFile = f;
+}
+export function getLastFile(): LastFile | null {
+  return lastFile;
+}
+
 const FN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/drive-upload`;
 const ANON = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string;
 

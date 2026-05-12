@@ -2,7 +2,7 @@ import * as React from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { Icon } from "@/components/marrybox/Icon";
 import { MobileShell } from "@/components/marrybox/primitives";
-import { clearCaptured, getCaptured, setLastCount, uploadCapture } from "@/lib/capture-store";
+import { clearCaptured, getCaptured, setLastCount, setLastFile, uploadCapture } from "@/lib/capture-store";
 import { cx } from "@/lib/cx";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -109,13 +109,15 @@ function GuestPreviewPage() {
         },
       });
       setLastCount(r.count);
+      setLastFile({ name: fileToSend.name, size: fileToSend.size });
+      // clearCaptured must come last — clearing it triggers a re-render that
+      // would redirect to /capture if we haven't navigated yet.
       clearCaptured();
       nav({ to: "/e/$slug/success", params: { slug } });
     } catch (e) {
       console.error("[preview] upload failed", e);
-      nav({ to: "/e/$slug/error", params: { slug } });
-    } finally {
       setSending(false);
+      nav({ to: "/e/$slug/error", params: { slug } });
     }
   }
 

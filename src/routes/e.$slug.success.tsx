@@ -2,7 +2,7 @@ import * as React from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Icon } from "@/components/marrybox/Icon";
 import { PrimaryButton, GhostButton, MobileShell } from "@/components/marrybox/primitives";
-import { getLastCount } from "@/lib/capture-store";
+import { getLastCount, getLastFile } from "@/lib/capture-store";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/e/$slug/success")({
@@ -10,10 +10,16 @@ export const Route = createFileRoute("/e/$slug/success")({
   component: GuestSuccessPage,
 });
 
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function GuestSuccessPage() {
   const { slug } = Route.useParams();
   const nav = useNavigate();
   const count = getLastCount();
+  const lastFile = getLastFile();
   const counterLabel = count != null ? `Enviado · ${String(count).padStart(2, "0")}` : "Enviado";
   const [eventName, setEventName] = React.useState<string | null>(null);
 
@@ -50,6 +56,17 @@ function GuestSuccessPage() {
               ? `Sua foto já está no álbum digital de ${eventName}. Obrigado por fazer parte.`
               : "Sua foto já está no álbum digital dos noivos. Obrigado por fazer parte."}
           </p>
+          {lastFile && (
+            <div className="mt-5 flex items-center gap-2.5 px-4 py-3 bg-surface border border-line rounded-[12px]">
+              <div className="w-8 h-8 rounded-md bg-line/60 flex items-center justify-center flex-shrink-0">
+                {Icon.camera(14)}
+              </div>
+              <div className="text-left min-w-0">
+                <div className="text-[12.5px] text-ink truncate max-w-[180px]">{lastFile.name}</div>
+                <div className="text-[11px] text-ink-3">{formatBytes(lastFile.size)}</div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
       <PrimaryButton
@@ -60,7 +77,7 @@ function GuestSuccessPage() {
         {Icon.camera(18)} Tirar mais uma
       </PrimaryButton>
       <GhostButton block className="mt-1" onClick={() => nav({ to: "/e/$slug", params: { slug } })}>
-        Voltar ao início
+        Ver álbum dos noivos
       </GhostButton>
     </MobileShell>
   );
