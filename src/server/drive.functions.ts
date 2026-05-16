@@ -151,6 +151,55 @@ export const getGoogleAccessToken = createServerFn({ method: 'POST' })
     return { accessToken: refreshed.access_token as string };
   });
 
+export const deleteUpload = createServerFn({ method: 'POST' })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ uploadId: z.string().uuid() }).parse)
+  .handler(async ({ data, context }) => {
+    const { userId } = context;
+
+    // Fetch upload + verify ownership via event
+    const { data: upload } = await supabaseAdmin
+      .from('uploads')
+      .select('id, drive_file_id, event_id')
+      .eq('id', data.uploadId)
+      .maybeSingle();
+    if (!upload) throw new Error('Upload not found');
+
+    const { data: event } = await supabaseAdmin
+      .from('events')
+      .select('user_id')
+      .eq('id', upload.event_id)
+      .maybeSingle();
+    if (!event || event.user_id !== userId) throw new Error('Forbidden');
+
+    // Trash the file in Google Drive (non-fatal if it fails)
+    if (upload.drive_file_id) {
+      try {
+        const { data: userRow } = await supabaseAdmin
+          .from('users')
+          .select('google_refresh_token')
+          .eq('id', userId)
+          .maybeSingle();
+        if (userRow?.google_refresh_token) {
+          const refreshed = await refreshGoogleAccessToken(userRow.google_refresh_token);
+          await fetch(`${DRIVE_API}/files/${upload.drive_file_id}`, {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${refreshed.access_token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ trashed: true }),
+          });
+        }
+      } catch {
+        // Drive trash failed — still delete from DB
+      }
+    }
+
+    await supabaseAdmin.from('uploads').delete().eq('id', upload.id);
+    return { ok: true };
+  });
+
 export const refreshEventThumbnails = createServerFn({ method: 'POST' })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ eventId: z.string().uuid() }).parse)

@@ -8,7 +8,7 @@ import { Icon } from '@/components/marrybox/Icon';
 import { PrimaryButton, MobileShell } from '@/components/marrybox/primitives';
 import { cx } from '@/lib/cx';
 import { supabase } from '@/integrations/supabase/client';
-import { refreshEventThumbnails } from '@/server/drive.functions';
+import { refreshEventThumbnails, deleteUpload } from '@/server/drive.functions';
 
 export const Route = createFileRoute('/app/event/$id/')({
   head: () => ({
@@ -70,6 +70,17 @@ function largeThumbnail(url: string): string {
   return url.replace(/=s\d+$/, '=s1600');
 }
 
+function TrashIcon(size = 18) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+    </svg>
+  );
+}
+
 function Lightbox({
   upload,
   isFav,
@@ -77,6 +88,7 @@ function Lightbox({
   onClose,
   onNavigate,
   onToggleFav,
+  onDelete,
 }: {
   upload: Upload;
   isFav: boolean;
@@ -84,6 +96,7 @@ function Lightbox({
   onClose: () => void;
   onNavigate: (u: Upload) => void;
   onToggleFav: () => void;
+  onDelete: (u: Upload) => void;
 }) {
   const idx = allUploads.findIndex((u) => u.id === upload.id);
   const hasPrev = idx > 0;
@@ -93,17 +106,21 @@ function Lightbox({
   const driveUrl = upload.drive_file_id
     ? `https://drive.google.com/file/d/${upload.drive_file_id}/view`
     : null;
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
 
   // Close on Escape key
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowLeft' && hasPrev) onNavigate(allUploads[idx - 1]);
-      if (e.key === 'ArrowRight' && hasNext) onNavigate(allUploads[idx + 1]);
+      if (e.key === 'Escape') {
+        if (confirmDelete) { setConfirmDelete(false); return; }
+        onClose();
+      }
+      if (e.key === 'ArrowLeft' && hasPrev && !confirmDelete) onNavigate(allUploads[idx - 1]);
+      if (e.key === 'ArrowRight' && hasNext && !confirmDelete) onNavigate(allUploads[idx + 1]);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [idx, hasPrev, hasNext, allUploads, onClose, onNavigate]);
+  }, [idx, hasPrev, hasNext, allUploads, onClose, onNavigate, confirmDelete]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/90 flex flex-col" onClick={onClose}>
@@ -118,13 +135,54 @@ function Lightbox({
         <div className="font-mono text-[10px] text-white/40 tracking-[0.14em]">
           {idx + 1} / {allUploads.length}
         </div>
-        <button
-          onClick={onToggleFav}
-          className={cx('p-2 transition', isFav ? 'text-accent-ink' : 'text-white/60')}
-        >
-          {Icon.heart(20)}
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onToggleFav}
+            className={cx('p-2 transition', isFav ? 'text-accent-ink' : 'text-white/60')}
+          >
+            {Icon.heart(20)}
+          </button>
+          <button
+            onClick={() => setConfirmDelete(true)}
+            className="p-2 text-white/60 hover:text-red-400 transition"
+          >
+            {TrashIcon(20)}
+          </button>
+        </div>
       </div>
+
+      {/* Delete confirmation overlay */}
+      {confirmDelete && (
+        <div
+          className="absolute inset-0 z-10 bg-black/70 flex items-center justify-center px-8"
+          onClick={(e) => { e.stopPropagation(); setConfirmDelete(false); }}
+        >
+          <div
+            className="bg-[#1a1714] border border-white/10 rounded-[20px] p-6 w-full max-w-[320px]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-white text-[17px] font-medium mb-1.5">Excluir mídia?</div>
+            <p className="text-white/50 text-[13.5px] leading-[1.5] mb-5">
+              O arquivo será removido da galeria e movido para a lixeira do Google Drive. Esta ação não pode ser desfeita.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setConfirmDelete(false)}
+                className="flex-1 h-11 rounded-full border border-white/20 text-white/70 text-[14px]"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => { setConfirmDelete(false); onDelete(upload); }}
+                className="flex-1 h-11 rounded-full bg-red-500 text-white text-[14px] font-medium"
+              >
+                Excluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
 
       {/* Media area */}
       <div className="flex-1 flex items-center justify-center relative" onClick={(e) => e.stopPropagation()}>
@@ -298,6 +356,26 @@ function GalleryPage() {
         if (data) setFavorites(new Set(data.map((r) => r.upload_id as string)));
       });
   }, [userId, uploads]);
+
+  async function handleDelete(upload: Upload) {
+    // Optimistic — remove from list immediately
+    setUploads((prev) => prev.filter((u) => u.id !== upload.id));
+    setLightbox((prev) => {
+      if (!prev || prev.id !== upload.id) return prev;
+      // Move to next or close
+      const remaining = uploads.filter((u) => u.id !== upload.id);
+      const idx = uploads.findIndex((u) => u.id === upload.id);
+      return remaining[idx] ?? remaining[idx - 1] ?? null;
+    });
+    try {
+      await deleteUpload({ data: { uploadId: upload.id } });
+    } catch {
+      // Restore on failure
+      setUploads((prev) => [upload, ...prev].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
+      ));
+    }
+  }
 
   async function toggleFavorite(uploadId: string) {
     if (!userId) {
@@ -478,6 +556,7 @@ function GalleryPage() {
           onClose={() => setLightbox(null)}
           onNavigate={(u) => setLightbox(u)}
           onToggleFav={() => toggleFavorite(lightbox.id)}
+          onDelete={handleDelete}
         />
       )}
 
