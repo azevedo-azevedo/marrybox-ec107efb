@@ -2,7 +2,7 @@ import * as React from "react";
 import { createFileRoute, useNavigate, useRouter } from "@tanstack/react-router";
 import { Icon } from "@/components/marrybox/Icon";
 import { MobileShell } from "@/components/marrybox/primitives";
-import { clearCaptured, getCaptured, setLastCount, setLastFile, uploadCapture } from "@/lib/capture-store";
+import { clearCaptured, getCaptured, setLastCount, setLastFile, setLastDownloadUrl, uploadCapture } from "@/lib/capture-store";
 import { cx } from "@/lib/cx";
 import { supabase } from "@/integrations/supabase/client";
 
@@ -109,7 +109,9 @@ function GuestPreviewPage() {
         },
       });
       setLastCount(r.count);
-      setLastFile({ name: fileToSend.name, size: fileToSend.size });
+      setLastFile({ name: fileToSend.name, size: fileToSend.size, isVideo: captured.isVideo });
+      // Create a download URL from the processed file before clearing memory.
+      setLastDownloadUrl(URL.createObjectURL(fileToSend));
       // clearCaptured must come last — clearing it triggers a re-render that
       // would redirect to /capture if we haven't navigated yet.
       clearCaptured();

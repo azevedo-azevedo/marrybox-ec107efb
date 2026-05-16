@@ -35,7 +35,7 @@ export function getLastCount() {
   return lastCount;
 }
 
-type LastFile = { name: string; size: number };
+type LastFile = { name: string; size: number; isVideo: boolean };
 let lastFile: LastFile | null = null;
 
 export function setLastFile(f: LastFile) {
@@ -43,6 +43,20 @@ export function setLastFile(f: LastFile) {
 }
 export function getLastFile(): LastFile | null {
   return lastFile;
+}
+
+let lastDownloadUrl: string | null = null;
+
+export function setLastDownloadUrl(url: string) {
+  if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
+  lastDownloadUrl = url;
+}
+export function getLastDownloadUrl(): string | null {
+  return lastDownloadUrl;
+}
+export function clearLastDownloadUrl() {
+  if (lastDownloadUrl) URL.revokeObjectURL(lastDownloadUrl);
+  lastDownloadUrl = null;
 }
 
 const FN_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/drive-upload`;
