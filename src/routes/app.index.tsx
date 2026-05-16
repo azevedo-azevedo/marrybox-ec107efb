@@ -82,6 +82,20 @@ function DashboardPage() {
   });
   const [provisioning, setProvisioning] = React.useState(false);
   const [togglingActive, setTogglingActive] = React.useState(false);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const [copied, setCopied] = React.useState(false);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!menuOpen) return;
+    function handleClick(e: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [menuOpen]);
 
   // Load profile + events
   React.useEffect(() => {
@@ -280,7 +294,53 @@ function DashboardPage() {
                 />
                 {togglingActive ? '…' : event.is_active ? 'ATIVO' : 'INATIVO'}
               </button>
-              <button className="p-1 text-ink-2">{Icon.more(16)}</button>
+              <div className="relative" ref={menuRef}>
+                <button
+                  onClick={() => setMenuOpen((o) => !o)}
+                  className="p-1 text-ink-2"
+                >
+                  {Icon.more(16)}
+                </button>
+                {menuOpen && event && (
+                  <div className="absolute right-0 top-8 z-50 bg-surface border border-line rounded-[14px] shadow-soft overflow-hidden min-w-[180px]">
+                    <Link
+                      to="/app/event/$id"
+                      params={{ id: event.id }}
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-3 px-4 py-3 text-[14px] text-ink hover:bg-line/40 transition-colors border-b border-line"
+                    >
+                      {Icon.camera(14)} Ver álbum
+                    </Link>
+                    <Link
+                      to="/app/event/$id/slideshow"
+                      params={{ id: event.id }}
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-3 px-4 py-3 text-[14px] text-ink hover:bg-line/40 transition-colors border-b border-line"
+                    >
+                      {Icon.spark(14)} Slideshow
+                    </Link>
+                    <button
+                      onClick={async () => {
+                        const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                        await navigator.clipboard.writeText(`${origin}/e/${event.slug}`);
+                        setCopied(true);
+                        setMenuOpen(false);
+                        setTimeout(() => setCopied(false), 2000);
+                      }}
+                      className="w-full flex items-center gap-3 px-4 py-3 text-[14px] text-ink hover:bg-line/40 transition-colors border-b border-line"
+                    >
+                      {Icon.share(14)} {copied ? 'Link copiado!' : 'Copiar link'}
+                    </button>
+                    <Link
+                      to="/app/settings"
+                      onClick={() => setMenuOpen(false)}
+                      className="flex items-center gap-3 px-4 py-3 text-[14px] text-ink hover:bg-line/40 transition-colors"
+                    >
+                      {Icon.cog(14)} Configurações
+                    </Link>
+                  </div>
+                )}
+              </div>
             </div>
             <div className="display text-[30px] leading-[1.05]">{event.name}</div>
             <div className="text-[13px] text-ink-2 mt-1">
