@@ -23,6 +23,7 @@ export type Database = {
           drive_photos_folder_id: string | null
           drive_videos_folder_id: string | null
           event_date: string | null
+          frame_url: string | null
           id: string
           is_active: boolean
           location: string | null
@@ -39,6 +40,7 @@ export type Database = {
           drive_photos_folder_id?: string | null
           drive_videos_folder_id?: string | null
           event_date?: string | null
+          frame_url?: string | null
           id?: string
           is_active?: boolean
           location?: string | null
@@ -55,6 +57,7 @@ export type Database = {
           drive_photos_folder_id?: string | null
           drive_videos_folder_id?: string | null
           event_date?: string | null
+          frame_url?: string | null
           id?: string
           is_active?: boolean
           location?: string | null

@@ -29,6 +29,7 @@ type Upload = {
   file_type: string;
   file_size: number | null;
   uploader_name: string | null;
+  message: string | null;
   created_at: string;
 };
 

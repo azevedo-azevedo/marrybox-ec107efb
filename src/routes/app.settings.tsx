@@ -28,6 +28,7 @@ type EventRow = {
   allow_messages: boolean;
   is_active: boolean;
   drive_folder_id: string | null;
+  frame_url: string | null;
 };
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -79,6 +80,9 @@ function SettingsPage() {
   const [coupleName, setCoupleName] = React.useState<string | null>(null);
   const [event, setEvent] = React.useState<EventRow | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const [uploadingFrame, setUploadingFrame] = React.useState(false);
+  const [userId, setUserId] = React.useState<string | null>(null);
+  const frameInputRef = React.useRef<HTMLInputElement>(null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -94,7 +98,7 @@ function SettingsPage() {
           .maybeSingle(),
         supabase
           .from('events')
-          .select('id, name, slug, event_date, allow_videos, allow_messages, is_active, drive_folder_id')
+          .select('id, name, slug, event_date, allow_videos, allow_messages, is_active, drive_folder_id, frame_url')
           .eq('user_id', auth.user.id)
           .order('created_at', { ascending: false })
           .limit(1),
@@ -102,6 +106,7 @@ function SettingsPage() {
 
       if (cancelled) return;
       setEmail(auth.user.email ?? null);
+      setUserId(auth.user.id);
       setCoupleName((prof as { couple_name: string | null } | null)?.couple_name ?? null);
       setEvent(((evs as EventRow[] | null)?.[0]) ?? null);
       setLoading(false);
@@ -109,10 +114,36 @@ function SettingsPage() {
     return () => { cancelled = true; };
   }, [nav]);
 
-  async function updateEvent(field: keyof Pick<EventRow, 'allow_videos' | 'allow_messages' | 'is_active'>, value: boolean) {
+  async function updateEvent(field: 'allow_videos' | 'allow_messages' | 'is_active', value: boolean) {
     if (!event) return;
     setEvent((prev) => prev ? { ...prev, [field]: value } : prev);
-    await supabase.from('events').update({ [field]: value }).eq('id', event.id);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (supabase.from('events') as any).update({ [field]: value }).eq('id', event.id);
+  }
+
+  async function handleFrameUpload(file: File) {
+    if (!event || !userId) return;
+    setUploadingFrame(true);
+    try {
+      const path = `${userId}/${event.id}/frame.png`;
+      const { error } = await supabase.storage
+        .from('event-frames')
+        .upload(path, file, { upsert: true, contentType: file.type });
+      if (error) throw error;
+      const { data: { publicUrl } } = supabase.storage.from('event-frames').getPublicUrl(path);
+      await supabase.from('events').update({ frame_url: publicUrl }).eq('id', event.id);
+      setEvent((prev) => prev ? { ...prev, frame_url: publicUrl } : prev);
+    } finally {
+      setUploadingFrame(false);
+    }
+  }
+
+  async function removeFrame() {
+    if (!event || !userId) return;
+    const path = `${userId}/${event.id}/frame.png`;
+    await supabase.storage.from('event-frames').remove([path]);
+    await supabase.from('events').update({ frame_url: null }).eq('id', event.id);
+    setEvent((prev) => prev ? { ...prev, frame_url: null } : prev);
   }
 
   async function signOut() {
@@ -184,6 +215,49 @@ function SettingsPage() {
           on={event?.is_active}
           onChange={(v) => updateEvent('is_active', v)}
         />
+        {/* Frame upload row */}
+        <div className="flex items-center gap-3 px-4 py-3.5 border-t border-line">
+          <div className="flex-1">
+            <div className="text-[14px]">Moldura do evento</div>
+            {event?.frame_url && (
+              <div className="text-[11.5px] text-ink-3 mt-0.5">PNG configurado</div>
+            )}
+          </div>
+          {event?.frame_url ? (
+            <div className="flex items-center gap-2">
+              <img
+                src={event.frame_url}
+                alt="moldura"
+                className="w-9 h-9 rounded-md object-cover border border-line"
+              />
+              <button
+                onClick={removeFrame}
+                className="text-[12px] text-danger px-2 py-1 rounded-md border border-danger/30"
+              >
+                Remover
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => frameInputRef.current?.click()}
+              disabled={uploadingFrame || loading}
+              className="text-[13px] text-accent-ink px-3 py-1.5 rounded-full border border-accent-ink/40 disabled:opacity-50"
+            >
+              {uploadingFrame ? 'Enviando…' : 'Escolher PNG'}
+            </button>
+          )}
+          <input
+            ref={frameInputRef}
+            type="file"
+            accept="image/png,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleFrameUpload(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
       </Section>
 
       <Section title="Armazenamento">

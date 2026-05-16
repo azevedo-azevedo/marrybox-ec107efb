@@ -11,9 +11,9 @@ export const Route = createFileRoute("/e/$slug/preview")({
   component: GuestPreviewPage,
 });
 
-type FilterId = "original" | "vintage" | "bw" | "bright";
+type FilterId = "original" | "vintage" | "bw" | "bright" | "frame";
 
-const FILTERS: { id: FilterId; label: string; css: string }[] = [
+const BASE_FILTERS: { id: FilterId; label: string; css: string }[] = [
   { id: "original", label: "Original", css: "none" },
   {
     id: "vintage",
@@ -24,18 +24,41 @@ const FILTERS: { id: FilterId; label: string; css: string }[] = [
   { id: "bright", label: "Brilho", css: "brightness(1.15) saturate(1.2) contrast(1.05)" },
 ];
 
-// Render the source image to a canvas with the chosen CSS filter and return a JPEG Blob.
-async function renderFilteredJpeg(img: HTMLImageElement, cssFilter: string): Promise<Blob> {
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+// Render the source image to a canvas with the chosen CSS filter and optional frame overlay.
+async function renderFilteredJpeg(
+  img: HTMLImageElement,
+  cssFilter: string,
+  frameUrl?: string | null,
+): Promise<Blob> {
   const canvas = document.createElement("canvas");
-  // Cap the long edge so we don't blow up memory on huge phone shots.
   const MAX_EDGE = 2400;
   const scale = Math.min(1, MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
   canvas.width = Math.round(img.naturalWidth * scale);
   canvas.height = Math.round(img.naturalHeight * scale);
   const ctx = canvas.getContext("2d")!;
-  // ctx.filter accepts the same syntax as CSS `filter`.
   ctx.filter = cssFilter || "none";
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+  if (frameUrl) {
+    ctx.filter = "none";
+    try {
+      const frameImg = await loadImage(frameUrl);
+      ctx.drawImage(frameImg, 0, 0, canvas.width, canvas.height);
+    } catch {
+      // Frame load failed — continue without overlay
+    }
+  }
+
   return new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/jpeg", 0.88);
   });
@@ -53,6 +76,7 @@ function GuestPreviewPage() {
   const [imgEl, setImgEl] = React.useState<HTMLImageElement | null>(null);
   const [eventName, setEventName] = React.useState<string | null>(null);
   const [allowMessages, setAllowMessages] = React.useState(false);
+  const [frameUrl, setFrameUrl] = React.useState<string | null>(null);
   const captured = getCaptured();
 
   React.useEffect(() => {
@@ -62,13 +86,14 @@ function GuestPreviewPage() {
   React.useEffect(() => {
     supabase
       .from("events")
-      .select("name, allow_messages")
+      .select("name, allow_messages, frame_url")
       .eq("slug", slug)
       .maybeSingle()
       .then(({ data }) => {
         if (data) {
           setEventName(data.name);
           setAllowMessages(data.allow_messages);
+          setFrameUrl(data.frame_url ?? null);
         }
       });
   }, [slug]);
@@ -83,7 +108,11 @@ function GuestPreviewPage() {
 
   if (!captured) return null;
 
-  const activeFilter = FILTERS.find((f) => f.id === filter)!;
+  const FILTERS = frameUrl
+    ? [...BASE_FILTERS, { id: "frame" as FilterId, label: "Moldura", css: "none" }]
+    : BASE_FILTERS;
+
+  const activeFilter = FILTERS.find((f) => f.id === filter) ?? FILTERS[0];
 
   async function send() {
     if (!captured) return;
@@ -94,7 +123,8 @@ function GuestPreviewPage() {
       // Videos: send the raw file unchanged.
       let fileToSend: File = captured.file;
       if (!captured.isVideo && imgEl) {
-        const blob = await renderFilteredJpeg(imgEl, activeFilter.css);
+        const applyFrame = filter === "frame" ? frameUrl : null;
+        const blob = await renderFilteredJpeg(imgEl, activeFilter.css, applyFrame);
         const baseName = captured.file.name.replace(/\.[^.]+$/, "") || "foto";
         fileToSend = new File([blob], `${baseName}-${filter}.jpg`, { type: "image/jpeg" });
       }
@@ -149,12 +179,21 @@ function GuestPreviewPage() {
               className="w-full h-full object-cover"
             />
           ) : (
-            <img
-              src={captured.previewUrl}
-              alt="Prévia da foto capturada"
-              className="w-full h-full object-cover transition-[filter] duration-200"
-              style={{ filter: activeFilter.css }}
-            />
+            <div className="relative w-full h-full">
+              <img
+                src={captured.previewUrl}
+                alt="Prévia da foto capturada"
+                className="w-full h-full object-cover transition-[filter] duration-200"
+                style={{ filter: filter === "frame" ? "none" : activeFilter.css }}
+              />
+              {filter === "frame" && frameUrl && (
+                <img
+                  src={frameUrl}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                />
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -174,7 +213,7 @@ function GuestPreviewPage() {
               >
                 <div
                   className={cx(
-                    "w-16 h-16 rounded-xl overflow-hidden border-2 transition",
+                    "w-16 h-16 rounded-xl overflow-hidden border-2 transition relative",
                     filter === f.id ? "border-white" : "border-white/20",
                   )}
                 >
@@ -182,8 +221,15 @@ function GuestPreviewPage() {
                     src={captured.previewUrl}
                     alt=""
                     className="w-full h-full object-cover"
-                    style={{ filter: f.css }}
+                    style={{ filter: f.id === "frame" ? "none" : f.css }}
                   />
+                  {f.id === "frame" && frameUrl && (
+                    <img
+                      src={frameUrl}
+                      alt=""
+                      className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+                    />
+                  )}
                 </div>
                 <span className="font-mono text-[9px] tracking-[0.15em] text-white/80 uppercase">
                   {f.label}
